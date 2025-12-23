@@ -1,0 +1,932 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>生存戰 - 頂視角競技場 (人類敵人)</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=VT323&display=swap');
+        
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            background-color: #1a1a2e; /* Deep space blue */
+            font-family: 'VT323', monospace;
+            color: #fff;
+            overflow: hidden;
+            user-select: none;
+            flex-direction: column;
+        }
+
+        .game-container {
+            border: 4px solid #4ade80; /* Neon green border */
+            box-shadow: 0 0 25px rgba(74, 222, 128, 0.8);
+            border-radius: 8px;
+            background-color: #0d0d18;
+            padding: 10px;
+        }
+
+        canvas {
+            display: block;
+            background-color: #000000;
+            touch-action: none; /* Prevent touch scrolling */
+        }
+
+        .info-bar {
+            display: flex;
+            justify-content: space-between;
+            width: 800px;
+            color: #4ade80;
+            font-size: 2em;
+            margin-bottom: 10px;
+            text-shadow: 0 0 5px #4ade80;
+        }
+
+        .status-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.85);
+            display: none; /* Controlled by JS */
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+        }
+
+        .message {
+            font-size: 4em;
+            color: #ff4d4d; /* Bright red */
+            text-shadow: 0 0 20px #ff4d4d;
+            margin-bottom: 20px;
+        }
+        
+        /* Specific style for weapon upgrade message */
+        .message.upgrade {
+            color: #ff00ff; /* Bright magenta for rocket */
+            text-shadow: 0 0 20px #ff00ff;
+        }
+
+        .final-score {
+            font-size: 2.5em;
+            color: #fff;
+            margin-bottom: 40px;
+        }
+
+        .restart-button {
+            padding: 15px 30px;
+            font-size: 2em;
+            color: #0d0d18;
+            background-color: #4ade80;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 0 10px #4ade80;
+        }
+
+        .restart-button:hover {
+            background-color: #74f5a4;
+            box-shadow: 0 0 25px #4ade80;
+            transform: scale(1.05);
+        }
+        
+        .controls {
+            margin-top: 15px;
+            color: #888;
+            font-size: 1.5em;
+        }
+    </style>
+</head>
+<body>
+
+<div class="game-container">
+    <div class="info-bar">
+        <div id="scoreDisplay">分數: 0</div>
+        <div id="weaponDisplay">武器: 普通子彈</div>
+        <div id="waveDisplay">第 1 波</div>
+    </div>
+    
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+    <div class="controls">
+        移動: **WASD** 或 **方向鍵** | 射擊: **點擊滑鼠** 或 **點擊螢幕**
+    </div>
+
+    <div id="statusScreen" class="status-screen">
+        <div class="message">任務失敗!</div>
+        <div id="finalScore" class="final-score"></div>
+        <button id="restartButton" class="restart-button">重新開始戰鬥</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreDisplay = document.getElementById('scoreDisplay');
+    const weaponDisplay = document.getElementById('weaponDisplay'); // New display element for weapon
+    const waveDisplay = document.getElementById('waveDisplay');
+    const statusScreen = document.getElementById('statusScreen');
+    const finalScoreEl = document.getElementById('finalScore');
+    const restartButton = document.getElementById('restartButton');
+    const messageEl = document.querySelector('.message');
+
+    // --- Game Configuration ---
+    const GAME_WIDTH = 800;
+    const GAME_HEIGHT = 600;
+    const PLAYER_SPEED = 4;
+    const BULLET_SPEED = 7;
+    
+    // --- Weapon Tiers Definition (Extended up to 4000 score) ---
+    const WEAPON_STATS = {
+        'normal': { radius: 5, color: '#f7f457', speed: 7, damage: 10, fireRate: 200, name: '普通子彈' },
+        'rocket': { radius: 10, color: '#ff00ff', speed: 4, damage: 50, fireRate: 300, name: '火箭炮' }, // 100+
+        'laser': { radius: 3, color: '#57f7f4', speed: 10, damage: 20, fireRate: 100, name: '雷射砲' }, // 200+ (Faster firing, medium damage)
+        'flamethrower': { radius: 12, color: '#ff8800', speed: 3, damage: 5, fireRate: 50, name: '火焰噴射器' }, // 300+ (Wide, low damage, high fire rate)
+        'super_rocket': { radius: 15, color: '#ff4d4d', speed: 2, damage: 100, fireRate: 500, name: '超級火箭' }, // 400+ (Slow, huge damage)
+        
+        'plasma': { radius: 7, color: '#00ffff', speed: 12, damage: 30, fireRate: 120, name: '電漿脈衝' }, // 500+
+        'heavy_cannon': { radius: 20, color: '#8080ff', speed: 3, damage: 150, fireRate: 600, name: '重型加農砲' }, // 600+
+        'rapid_fire': { radius: 4, color: '#ffcc00', speed: 8, damage: 15, fireRate: 80, name: '極速機槍' }, // 700+
+        'shockwave': { radius: 30, color: '#ffffff', speed: 1, damage: 10, fireRate: 1000, name: '衝擊震波' }, // 800+
+        'beam': { radius: 2, color: '#ff66b2', speed: 15, damage: 200, fireRate: 750, name: '毀滅光束' }, // 900+
+        'ultimatum': { radius: 18, color: '#00ff00', speed: 5, damage: 300, fireRate: 400, name: '終極武器' }, // 1000+
+
+        // --- New Weapons (1100-2000) ---
+        'homing_missile': { radius: 15, color: '#ff9900', speed: 3, damage: 120, fireRate: 550, name: '導彈追蹤器' }, // 1100+
+        'ice_shards': { radius: 4, color: '#99ccff', speed: 14, damage: 25, fireRate: 70, name: '冰晶碎片' }, // 1200+
+        'void_sphere': { radius: 25, color: '#330066', speed: 1, damage: 400, fireRate: 1200, name: '虛空球' }, // 1300+
+        'arc_lightning': { radius: 8, color: '#ffff66', speed: 10, damage: 70, fireRate: 250, name: '電弧閃電' }, // 1400+
+        'photon_cannon': { radius: 12, color: '#ff00ff', speed: 13, damage: 100, fireRate: 350, name: '光子加農砲' }, // 1500+
+        'gravity_well': { radius: 35, color: '#404040', speed: 0.5, damage: 50, fireRate: 1500, name: '重力井' }, // 1600+
+        'cluster_bomb': { radius: 10, color: '#a0522d', speed: 4, damage: 250, fireRate: 900, name: '集束炸彈' }, // 1700+
+        'ghost_bullet': { radius: 6, color: '#999999', speed: 16, damage: 50, fireRate: 180, name: '幽靈彈' }, // 1800+
+        'annihilator': { radius: 14, color: '#ff6666', speed: 8, damage: 280, fireRate: 300, name: '殲滅者' }, // 1900+
+        'god_ray': { radius: 50, color: '#ffffff', speed: 2, damage: 500, fireRate: 1800, name: '神之光束' }, // 2000+
+
+        // --- New Weapons (2100-3000) ---
+        'phoenix_flare': { radius: 15, color: '#ff4500', speed: 6, damage: 150, fireRate: 400, name: '鳳凰烈焰' }, // 2100+ (Fragmentation)
+        'shield_piercer': { radius: 5, color: '#0000ff', speed: 15, damage: 80, fireRate: 150, name: '破盾者' }, // 2200+
+        'cryo_blaster': { radius: 20, color: '#4d4dff', speed: 3, damage: 50, fireRate: 800, name: '冰凍爆破' }, // 2300+
+        'chain_reaction': { radius: 10, color: '#ff00ff', speed: 8, damage: 100, fireRate: 250, name: '連鎖反應' }, // 2400+
+        'dragon_breath': { radius: 30, color: '#ff6600', speed: 1, damage: 10, fireRate: 100, name: '龍息' }, // 2500+ (Wide AOE, high rate)
+        'kinetic_pulse': { radius: 18, color: '#ffffff', speed: 9, damage: 350, fireRate: 500, name: '動能脈衝' }, // 2600+
+        'swarm_launcher': { radius: 4, color: '#999900', speed: 10, damage: 20, fireRate: 50, name: '蜂群發射器' }, // 2700+ (High fire rate)
+        'quantum_splitter': { radius: 12, color: '#00ffcc', speed: 7, damage: 200, fireRate: 300, name: '量子分裂' }, // 2800+
+        'omega_strike': { radius: 25, color: '#ff0000', speed: 5, damage: 450, fireRate: 700, name: '歐米伽打擊' }, // 2900+
+        'black_hole': { radius: 1, color: '#000000', speed: 0.5, damage: 0, fireRate: 2000, name: '黑洞產生器' }, // 3000+ (Stationary AOE, high tick damage)
+
+        // --- 新增武器 (3100-4000) ---
+        'neutron_bomb': { radius: 18, color: '#ffc0cb', speed: 4, damage: 200, fireRate: 800, name: '中子彈' }, // 3100+
+        'tesla_coil': { radius: 10, color: '#00ffff', speed: 12, damage: 100, fireRate: 150, name: '特斯拉線圈' }, // 3200+
+        'particle_accel': { radius: 5, color: '#ffffff', speed: 20, damage: 150, fireRate: 250, name: '粒子加速器' }, // 3300+ (Piercing)
+        'firewall': { radius: 30, color: '#ff8c00', speed: 1, damage: 50, fireRate: 1000, name: '能源火牆' }, // 3400+ (Slow, large AOE)
+        'satellite_drop': { radius: 50, color: '#808080', speed: 0.5, damage: 600, fireRate: 1500, name: '衛星軌道炮' }, // 3500+ (Massive)
+        'time_warp': { radius: 15, color: '#6a5acd', speed: 8, damage: 250, fireRate: 350, name: '時空扭曲' }, // 3600+
+        'shadow_hunter': { radius: 7, color: '#483d8b', speed: 18, damage: 180, fireRate: 180, name: '陰影獵手' }, // 3700+ (Very fast)
+        'singularity': { radius: 20, color: '#00008b', speed: 3, damage: 400, fireRate: 1100, name: '奇點炸彈' }, // 3800+ (High damage AOE)
+        'god_hand': { radius: 10, color: '#ffd700', speed: 15, damage: 300, fireRate: 450, name: '神之手' }, // 3900+ (Piercing)
+        'annihilation_ray': { radius: 60, color: '#ff0000', speed: 1, damage: 1000, fireRate: 2000, name: '最終殲滅光線' } // 4000+ (Massive, Piercing)
+    };
+    
+    const UPGRADE_THRESHOLDS = [
+        { score: 100, weapon: 'rocket' },
+        { score: 200, weapon: 'laser' },
+        { score: 300, weapon: 'flamethrower' },
+        { score: 400, weapon: 'super_rocket' },
+        { score: 500, weapon: 'plasma' },
+        { score: 600, weapon: 'heavy_cannon' },
+        { score: 700, weapon: 'rapid_fire' },
+        { score: 800, weapon: 'shockwave' },
+        { score: 900, weapon: 'beam' },
+        { score: 1000, weapon: 'ultimatum' },
+        
+        // --- New Thresholds (1100-2000) ---
+        { score: 1100, weapon: 'homing_missile' },
+        { score: 1200, weapon: 'ice_shards' },
+        { score: 1300, weapon: 'void_sphere' },
+        { score: 1400, weapon: 'arc_lightning' },
+        { score: 1500, weapon: 'photon_cannon' },
+        { score: 1600, weapon: 'gravity_well' },
+        { score: 1700, weapon: 'cluster_bomb' },
+        { score: 1800, weapon: 'ghost_bullet' },
+        { score: 1900, weapon: 'annihilator' },
+        { score: 2000, weapon: 'god_ray' },
+
+        // --- New Thresholds (2100-3000) ---
+        { score: 2100, weapon: 'phoenix_flare' },
+        { score: 2200, weapon: 'shield_piercer' },
+        { score: 2300, weapon: 'cryo_blaster' },
+        { score: 2400, weapon: 'chain_reaction' },
+        { score: 2500, weapon: 'dragon_breath' },
+        { score: 2600, weapon: 'kinetic_pulse' },
+        { score: 2700, weapon: 'swarm_launcher' },
+        { score: 2800, weapon: 'quantum_splitter' },
+        { score: 2900, weapon: 'omega_strike' },
+        { score: 3000, weapon: 'black_hole' },
+        
+        // --- 新增閾值 (3100-4000) ---
+        { score: 3100, weapon: 'neutron_bomb' },
+        { score: 3200, weapon: 'tesla_coil' },
+        { score: 3300, weapon: 'particle_accel' },
+        { score: 3400, weapon: 'firewall' },
+        { score: 3500, weapon: 'satellite_drop' },
+        { score: 3600, weapon: 'time_warp' },
+        { score: 3700, weapon: 'shadow_hunter' },
+        { score: 3800, weapon: 'singularity' },
+        { score: 3900, weapon: 'god_hand' },
+        { score: 4000, weapon: 'annihilation_ray' }
+    ];
+
+    // --- Game State (These variables will only be initialized once and persist across restarts) ---
+    let gameLoopId;
+    let score = 0; // Cumulative score for weapon progression
+    let currentWeapon = 'normal'; // Current weapon tier
+
+    // --- Game State (These variables reset on restart) ---
+    let wave = 1;
+    let isGameOver = true;
+    let lastShotTime = 0;
+    let player;
+    let projectiles = [];
+    let enemies = [];
+
+    // Input state
+    const keys = {
+        'w': false, 'a': false, 's': false, 'd': false,
+        'ArrowUp': false, 'ArrowLeft': false, 'ArrowDown': false, 'ArrowRight': false
+    };
+
+    // --- Utility Functions ---
+    function distance(x1, y1, x2, y2) {
+        return Math.sqrt(Math.pow(x2 - x1, 2) + Math.pow(y2 - y1, 2));
+    }
+    
+    // --- Entity Classes ---
+
+    class Entity {
+        constructor(x, y, radius, color) {
+            this.x = x;
+            this.y = y;
+            this.radius = radius;
+            this.color = color;
+        }
+
+        draw() {
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2, false);
+            ctx.fillStyle = this.color;
+            ctx.fill();
+            // Add a simple glow effect for visual flair
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = this.color;
+            ctx.closePath();
+            ctx.shadowBlur = 0;
+            ctx.shadowColor = 'transparent';
+        }
+    }
+
+    class Player extends Entity {
+        constructor(x, y) {
+            super(x, y, 15, '#4ade80'); // Neon green (Player)
+            this.health = 100;
+            this.maxHealth = 100;
+        }
+
+        update() {
+            let dx = 0;
+            let dy = 0;
+
+            // Handle keyboard input
+            if (keys['w'] || keys['ArrowUp']) dy -= PLAYER_SPEED;
+            if (keys['s'] || keys['ArrowDown']) dy += PLAYER_SPEED;
+            if (keys['a'] || keys['ArrowLeft']) dx -= PLAYER_SPEED;
+            if (keys['d'] || keys['ArrowRight']) dx += PLAYER_SPEED;
+
+            // Apply movement
+            this.x += dx;
+            this.y += dy;
+
+            // Keep player within bounds
+            this.x = Math.max(this.radius, Math.min(GAME_WIDTH - this.radius, this.x));
+            this.y = Math.max(this.radius, Math.min(GAME_HEIGHT - this.radius, this.y));
+        }
+
+        drawHealth() {
+            const healthBarWidth = 50;
+            const healthBarHeight = 5;
+            const healthRatio = this.health / this.maxHealth;
+            
+            // Background bar
+            ctx.fillStyle = 'red';
+            ctx.fillRect(this.x - healthBarWidth / 2, this.y - this.radius - 10, healthBarWidth, healthBarHeight);
+
+            // Foreground bar
+            ctx.fillStyle = 'lime';
+            ctx.fillRect(this.x - healthBarWidth / 2, this.y - this.radius - 10, healthBarWidth * healthRatio, healthBarHeight);
+        }
+        
+        draw() {
+            super.draw();
+            this.drawHealth();
+        }
+    }
+
+    class Projectile extends Entity {
+        // isFragment is used for Phoenix Flare's smaller pieces
+        constructor(x, y, targetX, targetY, weaponType, isFragment = false) { 
+            
+            const stats = WEAPON_STATS[weaponType];
+            
+            // Smaller, orange radius for fragments
+            super(x, y, isFragment ? 7 : stats.radius, isFragment ? '#ff8800' : stats.color); 
+            
+            // Lower damage for fragments
+            this.damage = isFragment ? 50 : stats.damage; 
+            this.weaponType = weaponType;
+            this.isHoming = weaponType === 'homing_missile';
+            this.isGravityWell = weaponType === 'gravity_well';
+            this.isPhoenixFlare = weaponType === 'phoenix_flare'; // New flag
+            this.isBlackHole = weaponType === 'black_hole'; // New flag
+            this.isFragment = isFragment; // Fragment flag
+
+            // 新增穿透標記：粒子加速器、神之手、最終殲滅光線
+            this.isPiercing = weaponType === 'particle_accel' || weaponType === 'god_hand' || weaponType === 'annihilation_ray';
+
+            this.startTime = Date.now();
+            this.isStationary = false; 
+            
+            // AOE specific stats
+            this.detonationTime = 0;
+            this.maxStationaryDuration = 1500; // Default: Gravity Well duration
+            this.initialRadius = stats.radius;
+            this.aoeRadiusMultiplier = 1.5;
+
+            // Black Hole specific stats
+            if (this.isBlackHole) {
+                this.maxStationaryDuration = 3000; // 3 seconds duration
+                this.aoeRadiusMultiplier = 50; 
+            }
+
+            // Phoenix Flare logic: detonates after 1000ms if it doesn't hit (main flare only)
+            this.detonationDelay = 1000;
+
+            // Calculate direction vector
+            const angle = Math.atan2(targetY - y, targetX - x);
+            this.velocity = {
+                x: Math.cos(angle) * stats.speed,
+                y: Math.sin(angle) * stats.speed
+            };
+        }
+
+        update() {
+            const currentTime = Date.now();
+            
+            // --- Stationary Logic (Gravity Well & Black Hole & Firewall) ---
+            if ((this.isGravityWell || this.isBlackHole || this.weaponType === 'firewall') && !this.isStationary) {
+                // Travel for 500ms before becoming stationary
+                if (currentTime - this.startTime > 500) {
+                    this.becomeStationary();
+                }
+            }
+            
+            if (this.isStationary) {
+                // Time limit for stationary state (AOE duration)
+                if (currentTime - this.detonationTime > this.maxStationaryDuration) {
+                    this.x = -9999; // Mark for removal
+                }
+                // Black Hole visual pulse
+                if (this.isBlackHole) {
+                    const elapsed = currentTime - this.detonationTime;
+                    // Pulsate radius between 40 and 65 for visual effect
+                    this.radius = 40 + (Math.sin(elapsed / 100) * 25);
+                    this.color = '#330055'; // Darker color while pulsing
+                }
+                return; // Stationary projectiles don't move
+            }
+            
+            // --- Phoenix Flare Detonation by Time (Main Flare) ---
+            if (this.isPhoenixFlare && !this.isFragment && currentTime - this.startTime > this.detonationDelay) {
+                this.detonate();
+                return;
+            }
+
+            // --- Homing Logic ---
+            if (this.isHoming) {
+                // Find nearest enemy
+                let nearestEnemy = null;
+                let minDist = Infinity;
+                enemies.forEach(e => {
+                    const dist = distance(this.x, this.y, e.x, e.y);
+                    if (dist < minDist) {
+                        minDist = dist;
+                        nearestEnemy = e;
+                    }
+                });
+
+                if (nearestEnemy) {
+                    // Adjust velocity to track the nearest enemy
+                    const targetAngle = Math.atan2(nearestEnemy.y - this.y, nearestEnemy.x - this.x);
+                    
+                    const currentAngle = Math.atan2(this.velocity.y, this.velocity.x);
+                    let angleDiff = targetAngle - currentAngle;
+                    
+                    // Normalize angle difference to [-PI, PI]
+                    if (angleDiff > Math.PI) angleDiff -= 2 * Math.PI;
+                    if (angleDiff < -Math.PI) angleDiff += 2 * Math.PI;
+                    
+                    const turnRate = 0.08; // How quickly the missile can turn (radians)
+                    const newAngle = currentAngle + Math.min(Math.max(angleDiff, -turnRate), turnRate);
+
+                    const stats = WEAPON_STATS[this.weaponType];
+                    this.velocity.x = Math.cos(newAngle) * stats.speed;
+                    this.velocity.y = Math.sin(newAngle) * stats.speed;
+                }
+            }
+            
+            this.x += this.velocity.x;
+            this.y += this.velocity.y;
+        }
+
+        // Method to trigger the stationary/AOE phase (used by timer or collision)
+        becomeStationary() {
+            if (this.isStationary) return; // Already stationary
+            this.isStationary = true;
+            this.detonationTime = Date.now();
+            this.velocity.x = 0;
+            this.velocity.y = 0;
+            
+            if (this.isGravityWell) {
+                 this.color = '#7a00ff'; 
+                 this.radius = this.initialRadius * this.aoeRadiusMultiplier;
+                 this.maxStationaryDuration = 1500;
+            } else if (this.isBlackHole) {
+                 this.color = '#000000'; // Pure black center
+                 this.radius = 50; // Initial large radius
+                 this.maxStationaryDuration = 3000;
+            } else if (this.weaponType === 'firewall') {
+                this.color = WEAPON_STATS['firewall'].color;
+                this.radius = WEAPON_STATS['firewall'].radius * 1.5;
+                this.maxStationaryDuration = 2000; // Firewall lasts 2 seconds
+            }
+        }
+        
+        // Detonation for Phoenix Flare
+        detonate() {
+            if (!this.isPhoenixFlare || this.isFragment) return;
+            spawnPhoenixFragments(this); // Spawns the smaller fragments
+            this.x = -9999; // Mark for removal
+        }
+
+        isOffScreen() {
+            // Stationary projectiles should not be removed by standard off-screen check
+            if ((this.isGravityWell || this.isBlackHole || this.weaponType === 'firewall') && this.isStationary) return false;
+            
+            return this.x < -this.radius || this.x > GAME_WIDTH + this.radius ||
+                   this.y < -this.radius || this.y > GAME_HEIGHT + this.radius;
+        }
+    }
+
+    class Enemy extends Entity {
+        constructor(x, y) {
+            super(x, y, 10 + Math.random() * 8, '#7b2cbf'); // Purple (Human Enemy)
+            
+            // --- 敵人強度計算：根據波數積極擴展 ---
+            // 速度: 基礎速度 + (波數 * 0.2) + (超過第 10 波時額外加速)
+            this.speed = 1 + (wave * 0.2) + (Math.max(0, wave - 10) * 0.1); 
+
+            // 生命值: 基礎生命值 + (波數 * 3) + (超過第 15 波時大幅增加)
+            this.health = 5 + (wave * 3) + (Math.max(0, wave - 15) * 5); 
+            
+            // 傷害: 基礎傷害 + (每 5 波增加 2 點傷害)
+            this.damage = 5 + Math.floor(wave / 5) * 2;
+            
+            this.maxHealth = this.health;
+            // ------------------------------------
+        }
+
+        update() {
+            // Move towards the player
+            const angle = Math.atan2(player.y - this.y, player.x - this.x);
+            this.x += Math.cos(angle) * this.speed;
+            this.y += Math.sin(angle) * this.speed;
+        }
+
+        takeDamage(damage) {
+            this.health -= damage;
+            return this.health <= 0;
+        }
+        
+        drawHealth() {
+            const healthBarWidth = 20;
+            const healthBarHeight = 3;
+            const healthRatio = this.health / this.maxHealth;
+            
+            // Background bar
+            ctx.fillStyle = '#444';
+            ctx.fillRect(this.x - healthBarWidth / 2, this.y - this.radius - 5, healthBarWidth, healthBarHeight);
+
+            // Foreground bar
+            ctx.fillStyle = '#ff4d4d'; /* Red for enemy health */
+            ctx.fillRect(this.x - healthBarWidth / 2, this.y - this.radius - 5, healthBarWidth * healthRatio, healthBarHeight);
+        }
+
+        draw() {
+            super.draw();
+            this.drawHealth();
+        }
+    }
+
+    // --- Game Logic Functions ---
+    
+    // Global function to spawn fragments for Phoenix Flare
+    function spawnPhoenixFragments(mainProjectile) {
+        const numFragments = 5;
+        // Fragments fly faster than the main projectile
+        const speed = 7; 
+        const startAngle = Math.random() * Math.PI * 2; // Randomize start direction
+        
+        for (let i = 0; i < numFragments; i++) {
+            const angle = startAngle + (i / numFragments) * (Math.PI * 2);
+            
+            // Create a temporary Projectile object for the fragment
+            const fragment = new Projectile(
+                mainProjectile.x, 
+                mainProjectile.y, 
+                0, 0, // Target doesn't matter for fragments, we set velocity directly
+                mainProjectile.weaponType,
+                true // Set isFragment to true
+            );
+            
+            // Override velocity based on new angle and speed
+            fragment.velocity = {
+                x: Math.cos(angle) * speed,
+                y: Math.sin(angle) * speed
+            };
+
+            projectiles.push(fragment);
+        }
+    }
+
+    // Function to start a new round/game instance (keeps score and weapon)
+    function startGame() {
+        // Reset only combat/round state
+        wave = 1;
+        isGameOver = false;
+        projectiles = [];
+        enemies = [];
+        
+        player = new Player(GAME_WIDTH / 2, GAME_HEIGHT / 2);
+        
+        updateHUD();
+        statusScreen.style.display = 'none';
+        messageEl.textContent = '任務失敗!'; // Ensure default message is restored
+        messageEl.classList.remove('upgrade');
+
+        startWave();
+        if (gameLoopId) cancelAnimationFrame(gameLoopId);
+        gameLoopId = requestAnimationFrame(gameLoop);
+    }
+    
+    // Function to initialize the app state (only called once on load)
+    function initApp() {
+        // Initialize persistent state
+        score = 0; 
+        currentWeapon = 'normal'; 
+        // Start the first game instance
+        startGame();
+    }
+    
+    function upgradeWeapon(newWeaponKey) {
+        if (currentWeapon === newWeaponKey) return; // Prevent unnecessary upgrade display
+
+        currentWeapon = newWeaponKey;
+        const newStats = WEAPON_STATS[currentWeapon];
+
+        // Show temporary message on screen
+        messageEl.textContent = `武器升級: ${newStats.name}!`;
+        messageEl.classList.add('upgrade');
+        statusScreen.style.display = 'flex';
+        
+        // Hide message after 2 seconds
+        setTimeout(() => {
+            if (!isGameOver) {
+                statusScreen.style.display = 'none';
+                messageEl.textContent = '任務失敗!'; // Restore default message
+                messageEl.classList.remove('upgrade');
+            }
+        }, 2000); 
+    }
+    
+    function checkUpgrade() {
+        // Find the highest weapon tier the current score allows
+        let highestAchievedWeapon = currentWeapon; // Start checking from current weapon tier
+        
+        // Sort thresholds to ensure we check from lowest to highest score
+        // Although the array is defined in order, this provides robustness
+        const sortedThresholds = UPGRADE_THRESHOLDS.sort((a, b) => a.score - b.score);
+
+        for (const tier of sortedThresholds) {
+            if (score >= tier.score) {
+                highestAchievedWeapon = tier.weapon;
+            }
+        }
+
+        // Only upgrade if the highest achieved weapon is better than the current one
+        if (highestAchievedWeapon !== currentWeapon) {
+            upgradeWeapon(highestAchievedWeapon);
+        }
+    }
+    
+    function updateHUD() {
+        scoreDisplay.textContent = `分數: ${score}`;
+        weaponDisplay.textContent = `武器: ${WEAPON_STATS[currentWeapon].name}`; // Update weapon display
+        waveDisplay.textContent = `第 ${wave} 波`;
+    }
+
+    let spawnTimer;
+    let enemiesToSpawn = 0;
+
+    function startWave() {
+        // 增加敵人的產生數量，特別是對於後期的波數
+        enemiesToSpawn = 10 + wave * 5 + Math.floor(wave / 5) * 10; 
+        clearInterval(spawnTimer); // Clear any previous timer
+        
+        // Spawn enemies every 500ms
+        spawnTimer = setInterval(() => {
+            if (enemiesToSpawn > 0) {
+                spawnEnemy();
+                enemiesToSpawn--;
+            } else if (enemies.length === 0 && enemiesToSpawn === 0) {
+                // If no more to spawn and no enemies left, advance wave
+                clearInterval(spawnTimer);
+                spawnTimer = null; // Mark as null
+                setTimeout(advanceWave, 3000); // 3 second delay between waves
+            }
+        }, 500);
+    }
+    
+    function advanceWave() {
+        wave++;
+        // Heal player slightly between waves
+        player.health = Math.min(player.maxHealth, player.health + 10);
+        updateHUD();
+        startWave();
+    }
+
+    function spawnEnemy() {
+        // Spawn an enemy randomly outside the canvas bounds
+        const radius = 30;
+        let x, y;
+
+        // Ensure enemies spawn far enough away to give player a chance
+        if (Math.random() < 0.5) { // Spawn on X boundary
+            x = Math.random() < 0.5 ? -radius : GAME_WIDTH + radius;
+            y = Math.random() * GAME_HEIGHT;
+        } else { // Spawn on Y boundary
+            x = Math.random() * GAME_WIDTH;
+            y = Math.random() < 0.5 ? -radius : GAME_HEIGHT + radius;
+        }
+
+        enemies.push(new Enemy(x, y));
+    }
+
+    function checkCollision(obj1, obj2) {
+        return distance(obj1.x, obj1.y, obj2.x, obj2.y) < obj1.radius + obj2.radius;
+    }
+
+    function updateGame(deltaTime) {
+        if (isGameOver) return;
+        
+        // --- WEAPON UPGRADE CHECK ---
+        checkUpgrade();
+
+        // 1. Update Player
+        player.update();
+
+        // 2. Update Projectiles
+        projectiles.forEach(p => p.update());
+        // Remove projectiles that are off-screen or marked for removal
+        projectiles = projectiles.filter(p => !p.isOffScreen());
+
+        // 3. Update Enemies
+        enemies.forEach(e => e.update());
+
+        // 4. Collision Detection and Special Weapon Effects
+
+        // --- Gravity Well & Black Hole & Firewall AOE Tick Damage ---
+        projectiles.forEach(p => {
+            if ((p.isGravityWell || p.isBlackHole || p.weaponType === 'firewall') && p.isStationary) {
+                // Black Hole deals higher tick damage, Firewall deals constant damage
+                let tickDamage = p.isBlackHole ? 5 : p.weaponType === 'firewall' ? 2 : 1; 
+                let radius = p.radius; // Use the current radius (pulsating for black hole)
+                
+                // Apply constant damage/effect to nearby enemies
+                enemies.forEach(e => {
+                    // Check collision using the AOE radius
+                    if (distance(p.x, p.y, e.x, e.y) < radius + e.radius) {
+                        // Apply tick damage
+                        const isDead = e.takeDamage(tickDamage); 
+                        if (isDead) {
+                            score += 10 + wave * 2;
+                        }
+                    }
+                });
+                updateHUD(); // Update score based on any immediate deaths
+            }
+        });
+
+
+        // Projectile vs Enemy (main collision loop)
+        for (let i = projectiles.length - 1; i >= 0; i--) {
+            const p = projectiles[i];
+            
+            // Ignore stationary AOE fields
+            if ((p.isGravityWell || p.isBlackHole || p.weaponType === 'firewall') && p.isStationary) continue; 
+            
+            let projectileRemoved = false;
+            
+            for (let j = enemies.length - 1; j >= 0; j--) {
+                const e = enemies[j];
+
+                if (checkCollision(p, e)) {
+                    
+                    // Enemy takes damage
+                    const isDead = e.takeDamage(p.damage); 
+                    
+                    // --- Special Case 1: Phoenix Flare Detonation on Hit (Main Flare) ---
+                    if (p.isPhoenixFlare && !p.isFragment) {
+                        p.detonate(); // Detonate and spawns fragments
+                        projectiles.splice(i, 1);
+                        projectileRemoved = true;
+                    } 
+                    // --- Special Case 2: Stationary AOE Hit (Gravity Well / Black Hole / Firewall) ---
+                    else if ((p.isGravityWell || p.isBlackHole || p.weaponType === 'firewall') && !p.isStationary) {
+                        p.becomeStationary(); // Stops moving and starts AOE
+                        // DO NOT remove projectile yet, as it becomes stationary
+                        projectileRemoved = true; // Mark as 'handled' for the break condition
+                    } 
+                    // --- Special Case 3: Piercing Projectile ---
+                    else if (p.isPiercing) {
+                        // DO NOT remove projectile, let it continue through
+                        projectileRemoved = false; 
+                    }
+                    // --- Standard projectile removal (Includes fragments, homing missile, regular bullets) ---
+                    else {
+                        projectiles.splice(i, 1); 
+                        projectileRemoved = true;
+                    }
+
+                    if (isDead) {
+                        score += 10 + wave * 2;
+                        enemies.splice(j, 1); // Remove enemy
+                        updateHUD();
+                    }
+                    
+                    if (projectileRemoved) break; // Only break if the projectile was removed/handled (standard, fragmentation, AOE stop)
+                }
+            }
+        }
+        
+        // Player vs Enemy (Melee contact)
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            const e = enemies[i];
+            if (checkCollision(player, e)) {
+                // Player takes damage and enemy is slightly knocked back
+                player.health -= e.damage;
+                
+                // Simple knockback logic
+                const angle = Math.atan2(player.y - e.y, player.x - e.x);
+                e.x -= Math.cos(angle) * 5; 
+                e.y -= Math.sin(angle) * 5; 
+
+                if (player.health <= 0) {
+                    gameOver();
+                    return;
+                }
+            }
+        }
+        
+        // Ensure all dead enemies (from tick damage or direct hit) are removed
+        enemies = enemies.filter(e => e.health > 0);
+
+        // 5. Check for next wave condition (handled in spawnTimer logic)
+        if (enemiesToSpawn === 0 && enemies.length === 0 && spawnTimer === null) {
+             // If enemiesToSpawn is 0 and enemies list is empty, and timer is clear (null), start next wave
+             setTimeout(advanceWave, 3000); // Trigger advance if all enemies are gone
+        }
+
+    }
+
+    function drawGame() {
+        // Clear the canvas
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+        // Draw entities
+        player.draw();
+        projectiles.forEach(p => p.draw());
+        enemies.forEach(e => e.draw());
+    }
+
+    function gameOver() {
+        isGameOver = true;
+        clearInterval(spawnTimer);
+        spawnTimer = null; // Clear the timer
+        cancelAnimationFrame(gameLoopId);
+        
+        // Display the cumulative score for the entire session
+        finalScoreEl.textContent = `累積分數: ${score} (本輪存活 ${wave} 波)`; 
+        statusScreen.style.display = 'flex';
+        messageEl.textContent = '任務失敗!';
+        messageEl.classList.remove('upgrade');
+    }
+
+    let previousTime = 0;
+    function gameLoop(currentTime) {
+        const deltaTime = currentTime - previousTime;
+        previousTime = currentTime;
+        
+        updateGame(deltaTime);
+        drawGame();
+        
+        if (!isGameOver) {
+            gameLoopId = requestAnimationFrame(gameLoop);
+        }
+    }
+
+    // --- Input Handling ---
+
+    // Keyboard events for movement
+    document.addEventListener('keydown', (e) => {
+        const key = e.key.toLowerCase();
+        if (keys.hasOwnProperty(key) || e.key.startsWith('Arrow')) {
+            keys[e.key] = true;
+            keys[key] = true; // Handle WASD
+            e.preventDefault(); // Prevent scrolling
+        }
+    });
+
+    document.addEventListener('keyup', (e) => {
+        const key = e.key.toLowerCase();
+        if (keys.hasOwnProperty(key) || e.key.startsWith('Arrow')) {
+            keys[e.key] = false;
+            keys[key] = false;
+        }
+    });
+
+    // Mouse click/Touch event for shooting
+    function handleShoot(clientX, clientY) {
+        const currentTime = Date.now();
+        const weaponStats = WEAPON_STATS[currentWeapon]; // Get current weapon stats
+        
+        // Check fire rate using the weapon-specific fireRate
+        if (isGameOver || currentTime - lastShotTime < weaponStats.fireRate) return;
+
+        // Get canvas position relative to the viewport
+        const rect = canvas.getBoundingClientRect();
+        
+        // Calculate click position relative to the canvas
+        const targetX = clientX - rect.left;
+        const targetY = clientY - rect.top;
+
+        // Scale coordinates if canvas is resized
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        
+        const finalTargetX = targetX * scaleX;
+        const finalTargetY = targetY * scaleY;
+        
+        // Spawn a new projectile from the player towards the target, passing current weapon type
+        projectiles.push(new Projectile(player.x, player.y, finalTargetX, finalTargetY, currentWeapon));
+        lastShotTime = currentTime;
+    }
+
+    // Mouse Click (for shooting)
+    canvas.addEventListener('click', (e) => {
+        handleShoot(e.clientX, e.clientY);
+    });
+    
+    // Touch Start (for shooting)
+    canvas.addEventListener('touchstart', (e) => {
+        e.preventDefault(); // Prevent mobile scrolling
+        if (e.touches.length > 0) {
+             // Treat the first touch as a shoot action
+            handleShoot(e.touches[0].clientX, e.touches[0].clientY);
+        }
+    }, { passive: false });
+
+    // Restart Button now calls startGame() which preserves score and weapon
+    restartButton.addEventListener('click', startGame);
+
+    // Initial setup calls initApp() to set up persistent score/weapon, then calls startGame()
+    window.onload = initApp;
+
+</script>
+</body>
+</html>
